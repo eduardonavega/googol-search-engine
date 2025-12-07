@@ -13,14 +13,35 @@ public class Client {
 
     private static final int RETRY_LIMIT = 5;
     private static final long RETRY_DELAY_MS = 1000;
-    private static final String[] GATEWAY_HOSTS = {"localhost", "backupGateway"};
+    private static String[] GATEWAY_HOSTS = {"localhost"}; 
+    private static int GATEWAY_PORT = 1099;
     private static IGateway gateway = null;
 
     private static List<String> searchResults = new ArrayList<>();
     private static Map<String, String> resultDescriptions = new HashMap<>();
     private static List<String> incomingLinks = new ArrayList<>();
 
+    
+
     public static void main(String[] args) {
+        // args[0] = host principal, args[1] = porta (opcional), args[2] = host backup (opcional)
+        if (args.length > 0) {
+            String mainHost = args[0];
+            int port = args.length > 1 ? Integer.parseInt(args[1]) : 1099;
+            String backupHost = args.length > 2 ? args[2] : null;
+
+            GATEWAY_PORT = port;
+            if (backupHost != null) {
+                GATEWAY_HOSTS = new String[] { mainHost, backupHost };
+            } else {
+                GATEWAY_HOSTS = new String[] { mainHost };
+            }
+        } else {
+            // sem argumentos, mantém o comportamento atual
+            GATEWAY_HOSTS = new String[] { "localhost", "backupGateway" };
+            GATEWAY_PORT = 1099;
+        }
+
         if (connectToGateway()) {
             runMainMenu();
         } else {
@@ -32,9 +53,9 @@ public class Client {
         for (int attempt = 0; attempt < RETRY_LIMIT; attempt++) {
             for (String host : GATEWAY_HOSTS) {
                 try {
-                    Registry registry = LocateRegistry.getRegistry(host, 1099);
+                    Registry registry = LocateRegistry.getRegistry(host, GATEWAY_PORT);
                     gateway = (IGateway) registry.lookup("Gateway");
-                    printInfo("Conectado à Gateway em " + host);
+                    printInfo("Conectado à Gateway em " + host + ":" + GATEWAY_PORT);
                     return true;
                 } catch (RemoteException | NotBoundException e) {
                     printError("Falha ao conectar à Gateway em " + host + ": " + e.getMessage());
@@ -145,8 +166,8 @@ public class Client {
                 RETRY_LIMIT,
                 RETRY_DELAY_MS,
                 Client::attemptReconnection,
-                () -> gateway.getIncomingLinks(pageUrl)
-            );
+                () -> gateway.getIncomingLinks(pageUrl));
+
             if (links == null || links.isEmpty()) {
                 printInfo("Nenhum link encontrado.");
                 return;

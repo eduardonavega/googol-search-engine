@@ -41,7 +41,7 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
 
     private final Random random;
 
-    public Gateway() throws RemoteException {
+    public Gateway(String registryHost, int registryPort) throws RemoteException {
         super();
         this.barrelLastUsedMap = new HashMap<>();
         this.barrelResponseTimes = new HashMap<>();
@@ -52,7 +52,7 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
         IQueue queueTemp;
 
         try {
-            Registry registry = LocateRegistry.getRegistry("localhost", 1099);
+            Registry registry = LocateRegistry.getRegistry(registryHost, registryPort);
             queueTemp = (IQueue) registry.lookup("URLQueueInterface");
             System.out.println("[Gateway] URLQueue conectada com sucesso.");
 
@@ -462,10 +462,17 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
 
     public static void main(String[] args) {
         try {
-            Registry registry = LocateRegistry.getRegistry("localhost", 1099);
-            Gateway gateway = new Gateway();
+            String registryHost = args.length > 0 ? args[0] : "localhost";
+            int registryPort = args.length > 1 ? Integer.parseInt(args[1]) : 1099;
+
+            // hostname remoto
+            String localIP = java.net.InetAddress.getLocalHost().getHostAddress();
+            System.setProperty("java.rmi.server.hostname", localIP);
+
+            Registry registry = LocateRegistry.getRegistry(registryHost, registryPort);
+            Gateway gateway = new Gateway(registryHost, registryPort);
             registry.rebind("Gateway", gateway);
-            System.out.println("[Gateway] Gateway registrada no RMI Registry.");
+            System.out.println("Gateway registrada no RMI Registry.");
         } catch (Exception e) {
             e.printStackTrace();
         }
