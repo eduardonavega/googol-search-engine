@@ -1,8 +1,15 @@
 package barrel;
 
+import common.Config;
 import common.PageData;
 import downloader.IDownloader;
 import gateway.IGateway;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.Serializable;
 import java.net.InetAddress;
 import java.rmi.RemoteException;
 import java.rmi.registry.LocateRegistry;
@@ -11,12 +18,15 @@ import java.rmi.server.UnicastRemoteObject;
 import java.util.*;
 
 
+
 // Implementação de um Barrel (nó de armazenamento).
 // Cada barrel mantém um índice invertido local e o grafo de incoming links,
 // podendo sincronizar o seu estado com outros barrels no arranque.
 
 
-public class Barrel extends UnicastRemoteObject implements IBarrel {
+public class Barrel extends UnicastRemoteObject implements IBarrel, Serializable {
+
+    private static final long serialVersionUID = 1L;
 
     /** Índice invertido: termo -> conjunto de URLs onde o termo ocorre. */
     private final Map<String, Set<String>> invertedIndex = new HashMap<>();
@@ -25,15 +35,17 @@ public class Barrel extends UnicastRemoteObject implements IBarrel {
     private final Map<String, Set<String>> incomingLinksIndex = new HashMap<>();
 
     /** Nome lógico deste barrel (ex.: "Barrel357094"). */
-    private final String barrelName;
+    private final String name;
 
     /** Indica se este barrel já está operacional (aceita storePage). */
     private boolean active = false;
 
     public Barrel(String name) throws RemoteException {
         super();
-        this.barrelName = name;
+        this.name = name;            
+        loadFromDiskIfExists();      
     }
+
 
     // Acesso aos índices (cópia profunda)
 
@@ -77,7 +89,7 @@ public class Barrel extends UnicastRemoteObject implements IBarrel {
     @Override
     public synchronized void storePage(PageData page) throws RemoteException {
         if (!active) {
-            System.out.println("[" + barrelName + "] Em modo read-only. Ignorando storePage().");
+            System.out.println("[" + name + "] Em modo read-only. Ignorando storePage().");
             return;
         }
 
@@ -99,7 +111,9 @@ public class Barrel extends UnicastRemoteObject implements IBarrel {
                     .add(url);
         }
 
-        System.out.println("[" + barrelName + "] Página armazenada: " + url);
+        System.out.println("[" + name + "] Página armazenada: " + url);
+        saveToDisk();
+
     }
 
 
@@ -118,7 +132,7 @@ public class Barrel extends UnicastRemoteObject implements IBarrel {
             String[] boundNames = registry.list();
 
             for (String boundName : boundNames) {
-                if (boundName.startsWith("Barrel") && !boundName.equals(barrelName)) {
+                if (boundName.startsWith("Barrel") && !boundName.equals(name)) {
                     try {
                         IBarrel otherBarrel = (IBarrel) registry.lookup(boundName);
 
@@ -127,8 +141,8 @@ public class Barrel extends UnicastRemoteObject implements IBarrel {
                             continue;
                         }
 
-                        System.out.println("[" + barrelName + "] Encontrado barrel ativo: " + boundName);
-                        System.out.println("[" + barrelName + "] Copiando índice de " + boundName + "...");
+                        System.out.println("[" + name + "] Encontrado barrel ativo: " + boundName);
+                        System.out.println("[" + name + "] Copiando índice de " + boundName + "...");
 
                         copyIndexFrom(otherBarrel);
 
@@ -136,26 +150,26 @@ public class Barrel extends UnicastRemoteObject implements IBarrel {
                             active = true;
                         }
 
-                        System.out.println("[" + barrelName + "] Sincronização concluída. Agora ativo!");
+                        System.out.println("[" + name + "] Sincronização concluída. Agora ativo!");
                         notifyDownloadersActive(registry);
-                        System.out.println("[" + barrelName + "] Barrel totalmente operacional e pronto para receber páginas!");
+                        System.out.println("[" + name + "] Barrel totalmente operacional e pronto para receber páginas!");
                         return; // já sincronizou com um barrel ativo
                     } catch (RemoteException e) {
-                        System.err.println("[" + barrelName + "] Barrel " + boundName + " inativo/indisponível, ignorado.");
+                        System.err.println("[" + name + "] Barrel " + boundName + " inativo/indisponível, ignorado.");
                     }
                 }
             }
 
             // Se não encontrou nenhum barrel ativo → é o primeiro da rede
-            System.out.println("[" + barrelName + "] Primeiro barrel da rede. Marcado como ativo.");
+            System.out.println("[" + name + "] Primeiro barrel da rede. Marcado como ativo.");
             synchronized (this) {
                 active = true;
             }
             notifyDownloadersActive(registry);
-            System.out.println("[" + barrelName + "] Barrel totalmente operacional e pronto para receber páginas!");
+            System.out.println("[" + name + "] Barrel totalmente operacional e pronto para receber páginas!");
 
         } catch (Exception e) {
-            System.err.println("[" + barrelName + "] Erro na autodescoberta: " + e.getMessage());
+            System.err.println("[" + name + "] Erro na autodescoberta: " + e.getMessage());
         }
     }
 
@@ -186,7 +200,7 @@ public class Barrel extends UnicastRemoteObject implements IBarrel {
             }
 
         } catch (RemoteException e) {
-            System.err.println("[" + barrelName + "] Falha durante cópia de índice: " + e.getMessage());
+            System.err.println("[" + name + "] Falha durante cópia de índice: " + e.getMessage());
             throw e;
         }
     }
@@ -206,16 +220,58 @@ public class Barrel extends UnicastRemoteObject implements IBarrel {
                     try {
                         IDownloader downloader = (IDownloader) registry.lookup(boundName);
                         downloader.addBarrel(this); // callback remoto
-                        System.out.println("[" + barrelName + "] Notificado " + boundName + " sobre novo barrel ativo.");
+                        System.out.println("[" + name + "] Notificado " + boundName + " sobre novo barrel ativo.");
                     } catch (Exception e) {
-                        System.err.println("[" + barrelName + "] Falha ao notificar " + boundName + ": " + e.getMessage());
+                        System.err.println("[" + name + "] Falha ao notificar " + boundName + ": " + e.getMessage());
                     }
                 }
             }
         } catch (Exception e) {
-            System.err.println("[" + barrelName + "] Erro ao notificar downloaders: " + e.getMessage());
+            System.err.println("[" + name + "] Erro ao notificar downloaders: " + e.getMessage());
         }
     }
+
+    // Persistência do índice em ficheiro
+
+    private File getStorageFile() {
+        String dir = Config.get("barrel.storageDir", "barrel-data");
+        File d = new File(dir);
+        if (!d.exists()) d.mkdirs();
+        return new File(d, name + ".ser");
+    }
+
+    @SuppressWarnings("unchecked")
+    private synchronized void loadFromDiskIfExists() {
+        File f = getStorageFile();
+        if (!f.exists()) {
+            System.out.println("[" + name + "] Nenhum ficheiro de índice encontrado (novo barrel).");
+            return;
+        }
+        try (ObjectInputStream ois = new ObjectInputStream(new FileInputStream(f))) {
+            Map<String, Set<String>> loadedIndex = (Map<String, Set<String>>) ois.readObject();
+            Map<String, Set<String>> loadedIncoming = (Map<String, Set<String>>) ois.readObject();
+            invertedIndex.clear();
+            incomingLinksIndex.clear();
+            invertedIndex.putAll(loadedIndex);
+            incomingLinksIndex.putAll(loadedIncoming);
+            System.out.println("[" + name + "] Índice carregado de disco: " +
+                    invertedIndex.size() + " entradas.");
+        } catch (Exception e) {
+            System.err.println("[" + name + "] Erro ao carregar índice de disco: " + e.getMessage());
+        }
+    }
+
+    private synchronized void saveToDisk() {
+        File f = getStorageFile();
+        try (ObjectOutputStream oos = new ObjectOutputStream(new FileOutputStream(f))) {
+            oos.writeObject(invertedIndex);
+            oos.writeObject(incomingLinksIndex);
+            System.out.println("[" + name + "] Índice guardado em disco (" + f.getAbsolutePath() + ").");
+        } catch (Exception e) {
+            System.err.println("[" + name + "] Erro ao guardar índice em disco: " + e.getMessage());
+        }
+    }
+
 
     // Pesquisa e utilitários
 
@@ -239,7 +295,7 @@ public class Barrel extends UnicastRemoteObject implements IBarrel {
 
     @Override
     public synchronized boolean isUrlInBarrel(String url) throws RemoteException {
-        // Mantém a semântica original: verifica se a URL aparece em algum conjunto de incomingLinks.
+        // Mantém a semântica original: verifica se a URL aparece em algum conjunto de incomingLinksIndex.
         for (Set<String> origins : incomingLinksIndex.values()) {
             if (origins.contains(url)) {
                 return true;
@@ -250,7 +306,7 @@ public class Barrel extends UnicastRemoteObject implements IBarrel {
 
     // Impressão detalhada dos índices, para debug via consola. //
     public synchronized void printStoredLinks() {
-        System.out.println("\n===== [" + barrelName + "] LINKS NO ÍNDICE INVERTIDO =====");
+        System.out.println("\n===== [" + name + "] LINKS NO ÍNDICE INVERTIDO =====");
         for (Map.Entry<String, Set<String>> entry : invertedIndex.entrySet()) {
             System.out.println("Palavra: " + entry.getKey());
             for (String url : entry.getValue()) {
@@ -258,7 +314,7 @@ public class Barrel extends UnicastRemoteObject implements IBarrel {
             }
         }
 
-        System.out.println("\n===== [" + barrelName + "] LINKS RECEBIDOS (incomingLinks) =====");
+        System.out.println("\n===== [" + name + "] LINKS RECEBIDOS (incomingLinksIndex) =====");
         for (Map.Entry<String, Set<String>> entry : incomingLinksIndex.entrySet()) {
             System.out.println("URL: " + entry.getKey() + " <- apontado por:");
             for (String origin : entry.getValue()) {
@@ -276,43 +332,43 @@ public class Barrel extends UnicastRemoteObject implements IBarrel {
 
         String status = active ? "Ativo" : "Inativo";
 
-        return "=== Estatísticas de " + barrelName + " ===\n"
+        return "=== Estatísticas de " + name + " ===\n"
                 + "Tamanho do índice invertido: " + invertedSize + "\n"
-                + "Número de entradas em incomingLinks: " + incomingSize + "\n"
+                + "Número de entradas em incomingLinksIndex: " + incomingSize + "\n"
                 + "Total combinado: " + total + "\n"
                 + "Estado: " + status + "\n";
     }
 
     @Override
     public String toString() {
-        return "[" + barrelName + "]";
+        return "[" + name + "]";
     }
 
     @Override
     public String getName() throws RemoteException {
-        return barrelName;
+        return name;
     }
 
     // Main: arranque e registo no registry + Gateway
 
     public static void main(String[] args) {
         try {
-            // Gera automaticamente o nome do barrel
-            String name = "Barrel" + (ProcessHandle.current().pid() * 10 + new Random().nextInt(1000));
+            String name = args.length > 0
+                    ? args[0]
+                    : "Barrel1"; // nome fixo para demonstração
 
-            // Lê IP e porto do Registry com padrão automático
-            String registryHost = args.length > 0 ? args[0] : "localhost";
-            int registryPort = args.length > 1 ? Integer.parseInt(args[1]) : 1099;
+            String registryHost = args.length > 1 ? args[1] : Config.get("registry.host", "localhost");
+            int registryPort = args.length > 2 ? Integer.parseInt(args[2]) : Config.getInt("registry.port", 1099);
 
             String localIP = InetAddress.getLocalHost().getHostAddress();
             System.setProperty("java.rmi.server.hostname", localIP);
             System.out.println("[INFO] RMI hostname definido como: " + localIP);
 
             Registry registry = LocateRegistry.getRegistry(registryHost, registryPort);
-
             Barrel barrel = new Barrel(name);
             registry.rebind(name, barrel);
             System.out.println("[" + name + "] Registado no RMI Registry.");
+
 
             // Descobrir automaticamente outros barrels e sincronizar índice
             barrel.discoverAndSyncWithCluster(registry);
@@ -333,17 +389,17 @@ public class Barrel extends UnicastRemoteObject implements IBarrel {
         }
     }
 
-    private static void startGatewayRegistrationThread(Registry registry, Barrel barrel, String barrelName) {
+    private static void startGatewayRegistrationThread(Registry registry, Barrel barrel, String name) {
         new Thread(() -> {
             boolean registered = false;
             while (!registered) {
                 try {
                     IGateway gateway = (IGateway) registry.lookup("Gateway");
                     gateway.registerBarrel(barrel);
-                    System.out.println("[" + barrelName + "] Barrel registado com sucesso na Gateway!");
+                    System.out.println("[" + name + "] Barrel registado com sucesso na Gateway!");
                     registered = true;
                 } catch (Exception e) {
-                    System.out.println("[" + barrelName + "] Gateway não disponível. Nova tentativa em 5s...");
+                    System.out.println("[" + name + "] Gateway não disponível. Nova tentativa em 5s...");
                     try {
                         Thread.sleep(5000);
                     } catch (InterruptedException ignored) {
@@ -353,7 +409,7 @@ public class Barrel extends UnicastRemoteObject implements IBarrel {
         }).start();
     }
 
-    private static void startConsoleCommandThread(Registry registry, Barrel barrel, String barrelName) {
+    private static void startConsoleCommandThread(Registry registry, Barrel barrel, String name) {
         new Thread(() -> {
             Scanner sc = new Scanner(System.in);
             while (true) {
@@ -366,18 +422,18 @@ public class Barrel extends UnicastRemoteObject implements IBarrel {
                         int incomingSize = barrel.getIncomingLinksMap().size();
                         System.out.println("\n [Resumo do índice]");
                         System.out.println(" - Entradas no invertedIndex : " + invertedSize);
-                        System.out.println(" - Entradas em incomingLinks : " + incomingSize);
+                        System.out.println(" - Entradas em incomingLinksIndex : " + incomingSize);
                         System.out.println(" - Total combinado : " + (invertedSize + incomingSize));
                     } catch (Exception e) {
                         System.err.println("Erro ao obter estatísticas do índice: " + e.getMessage());
                     }
                 } else if (cmd.equalsIgnoreCase("exit")) {
                     try {
-                        registry.unbind(barrelName);
+                        registry.unbind(name);
                         UnicastRemoteObject.unexportObject(barrel, true);
-                        System.out.println("[" + barrelName + "] Barrel removido do registry e encerrado.");
+                        System.out.println("[" + name + "] Barrel removido do registry e encerrado.");
                     } catch (Exception ex) {
-                        System.err.println("[" + barrelName + "] Erro ao encerrar: " + ex.getMessage());
+                        System.err.println("[" + name + "] Erro ao encerrar: " + ex.getMessage());
                     }
                     System.exit(0);
                 } else {

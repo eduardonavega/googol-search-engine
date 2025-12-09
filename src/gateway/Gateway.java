@@ -2,6 +2,7 @@
 package gateway;
 
 import barrel.IBarrel;
+import common.Config;
 import common.RetryLogic;
 import java.net.ConnectException;
 import java.rmi.RemoteException;
@@ -14,24 +15,24 @@ import queue.IQueue;
 /**
  * Gateway da aplicação de pesquisa distribuída.
  * - Mantém a API definida em IGateway.
- * - Encaminha pedidos para a fila de URLs (IQueue) e para os barrels (IBarrel).
+ * - Encaminha pedidos para a fila de URLs (IQueue) e para os barrelLastUsed (IBarrel).
  * - Recolhe estatísticas de termos, URLs e tempos de resposta.
  *
  * Refatorações principais:
- *  - Nomes de variáveis mais descritivos (barrels -> barrelLastUsedMap, etc.).
+ *  - Nomes de variáveis mais descritivos (barrelLastUsed -> barrelLastUsed, etc.).
  *  - Métodos auxiliares separados: escolha de barrel, atualização de estatísticas, ordenação de resultados.
  *  - Tratamento de RemoteException/ConnectException centralizado em helpers, sem remover RetryLogic.
  */
 public class Gateway extends UnicastRemoteObject implements IGateway {
 
     // Dependência para a fila de URLs
-    private final IQueue urlQueue;
+    private final IQueue queue;
 
-    // Barrels registados e instante da última utilização de cada um
-    private final Map<IBarrel, Long> barrelLastUsedMap;
+    // barrelLastUsed registados e instante da última utilização de cada um
+    private final Map<IBarrel, Long> barrelLastUsed;
 
     // Tempos de resposta de cada barrel para cálculo de média
-    private final Map<IBarrel, List<Long>> barrelResponseTimes;
+    private final Map<IBarrel, List<Long>> responseTimes;
 
     // Contagem de termos pesquisados
     private final Map<String, Integer> termFrequency;
@@ -41,27 +42,27 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
 
     private final Random random;
 
-    public Gateway(String registryHost, int registryPort) throws RemoteException {
+    public Gateway() throws RemoteException {
         super();
-        this.barrelLastUsedMap = new HashMap<>();
-        this.barrelResponseTimes = new HashMap<>();
+        this.barrelLastUsed = new HashMap<>();
+        this.responseTimes = new HashMap<>();
         this.termFrequency = new HashMap<>();
         this.urlFrequency = new HashMap<>();
         this.random = new Random();
 
-        IQueue queueTemp;
+        String registryHost = Config.get("registry.host", "localhost");
+        int registryPort = Config.getInt("registry.port", 1099);
 
         try {
             Registry registry = LocateRegistry.getRegistry(registryHost, registryPort);
-            queueTemp = (IQueue) registry.lookup("URLQueueInterface");
-            System.out.println("[Gateway] URLQueue conectada com sucesso.");
-
-            // Descobrir e registar barrels já ativos no registry
+            queue = (IQueue) registry.lookup("URLQueueInterface");
+            System.out.println("[Gateway] URLQueue conectada com sucesso em " +
+                            registryHost + ":" + registryPort + ".");
             for (String name : registry.list()) {
                 if (name.startsWith("Barrel")) {
                     IBarrel barrel = (IBarrel) registry.lookup(name);
-                    barrelLastUsedMap.put(barrel, 0L);
-                    barrelResponseTimes.put(barrel, new ArrayList<>());
+                    barrelLastUsed.put(barrel, 0L);
+                    responseTimes.put(barrel, new ArrayList<>());
                     System.out.println("[Gateway] Barrel encontrado e registado: " + name);
                 }
             }
@@ -69,34 +70,33 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
             System.err.println("[Gateway] Erro ao conectar ao RMI Registry: " + e.getMessage());
             throw new RemoteException("Erro ao conectar ao RMI Registry", e);
         }
-
-        this.urlQueue = queueTemp;
     }
 
-    // -------------------- Escolha e gestão de barrels --------------------
+
+    // -------------------- Escolha e gestão de barrelLastUsed --------------------
 
     /**
      * Escolhe um barrel para processar o pedido.
      * Prioridade:
      *  1) Barrel com melhor tempo médio de resposta (se todos tiverem estatísticas).
-     *  2) Caso contrário, barrels nunca usados (aleatório) ou o mais antigo (round-robin simples).
+     *  2) Caso contrário, barrelLastUsed nunca usados (aleatório) ou o mais antigo (round-robin simples).
      *
      * Objetivo da refatoração: isolar lógica de escolha de barrel, tornar mais legível.
      */
     private IBarrel chooseBarrel() {
-        synchronized (barrelLastUsedMap) {
-            if (barrelLastUsedMap.isEmpty()) {
+        synchronized (barrelLastUsed) {
+            if (barrelLastUsed.isEmpty()) {
                 return null;
             }
 
-            boolean everyBarrelHasStats = barrelResponseTimes.values().stream()
+            boolean everyBarrelHasStats = responseTimes.values().stream()
                     .allMatch(list -> list != null && !list.isEmpty());
 
             if (everyBarrelHasStats) {
                 IBarrel bestBarrel = null;
                 double bestAverageTime = Double.MAX_VALUE;
 
-                for (Map.Entry<IBarrel, List<Long>> entry : barrelResponseTimes.entrySet()) {
+                for (Map.Entry<IBarrel, List<Long>> entry : responseTimes.entrySet()) {
                     double average = entry.getValue().stream()
                             .mapToLong(Long::longValue)
                             .average()
@@ -115,12 +115,12 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
                 }
             }
 
-            // Fallback: barrels sem uso ainda ou o mais antigo
+            // Fallback: barrelLastUsed sem uso ainda ou o mais antigo
             List<IBarrel> neverUsed = new ArrayList<>();
             long oldestTimestamp = Long.MAX_VALUE;
             IBarrel oldestBarrel = null;
 
-            for (Map.Entry<IBarrel, Long> entry : barrelLastUsedMap.entrySet()) {
+            for (Map.Entry<IBarrel, Long> entry : barrelLastUsed.entrySet()) {
                 long lastUsed = entry.getValue();
                 if (lastUsed == 0) {
                     neverUsed.add(entry.getKey());
@@ -145,11 +145,14 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
      */
     private boolean tryReconnect(String barrelName) {
         try {
-            Registry registry = LocateRegistry.getRegistry("localhost", 1099);
+            String registryHost = Config.get("registry.host", "localhost");
+            int registryPort = Config.getInt("registry.port", 1099);
+            Registry registry = LocateRegistry.getRegistry(registryHost, registryPort);
+
             IBarrel newBarrel = (IBarrel) registry.lookup(barrelName);
-            synchronized (barrelLastUsedMap) {
-                barrelLastUsedMap.put(newBarrel, 0L);
-                barrelResponseTimes.put(newBarrel, new ArrayList<>());
+            synchronized (barrelLastUsed) {
+                barrelLastUsed.put(newBarrel, 0L);
+                responseTimes.put(newBarrel, new ArrayList<>());
             }
             System.out.println("[Gateway] Reconexão bem-sucedida ao " + barrelName);
             return true;
@@ -159,12 +162,13 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
         }
     }
 
+
     // -------------------- Implementação de IGateway --------------------
 
     @Override
     public String indexURL(String url) throws RemoteException {
-        if (urlQueue != null) {
-            urlQueue.addURL(url);
+        if (queue != null) {
+            queue.addURL(url);
             return "URL '" + url + "' indexado com sucesso!";
         }
         return "Erro: Queue não disponível.";
@@ -177,15 +181,15 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
             terms.add(String.valueOf(t));
         }
 
-        synchronized (barrelLastUsedMap) {
-            while (!barrelLastUsedMap.isEmpty()) {
+        synchronized (barrelLastUsed) {
+            while (!barrelLastUsed.isEmpty()) {
                 IBarrel selectedBarrel = chooseBarrel();
                 if (selectedBarrel == null) {
                     return Map.of("Erro", "Ocorreu um erro na pesquisa");
                 }
 
                 try {
-                    barrelLastUsedMap.put(selectedBarrel, System.currentTimeMillis());
+                    barrelLastUsed.put(selectedBarrel, System.currentTimeMillis());
                     long startTime = System.currentTimeMillis();
                     String barrelName = extractBarrelName(selectedBarrel);
 
@@ -207,8 +211,8 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
                     if (isConnectionRefused(e)) {
                         System.out.println("[Gateway] Barrel inativo removido: "
                                 + extractBarrelName(selectedBarrel));
-                        barrelLastUsedMap.remove(selectedBarrel);
-                        barrelResponseTimes.remove(selectedBarrel);
+                        barrelLastUsed.remove(selectedBarrel);
+                        responseTimes.remove(selectedBarrel);
                         continue;
                     }
                     throw e;
@@ -220,15 +224,15 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
 
     @Override
     public List<String> getIncomingLinks(String url) throws RemoteException {
-        synchronized (barrelLastUsedMap) {
-            while (!barrelLastUsedMap.isEmpty()) {
+        synchronized (barrelLastUsed) {
+            while (!barrelLastUsed.isEmpty()) {
                 IBarrel selectedBarrel = chooseBarrel();
                 if (selectedBarrel == null) {
                     return List.of("Nenhum Barrel ativo disponível");
                 }
 
                 try {
-                    barrelLastUsedMap.put(selectedBarrel, System.currentTimeMillis());
+                    barrelLastUsed.put(selectedBarrel, System.currentTimeMillis());
                     long startTime = System.currentTimeMillis();
                     String barrelName = extractBarrelName(selectedBarrel);
 
@@ -260,8 +264,8 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
                     if (isConnectionRefused(e)) {
                         System.out.println("[Gateway] Barrel inativo removido: "
                                 + extractBarrelName(selectedBarrel));
-                        barrelLastUsedMap.remove(selectedBarrel);
-                        barrelResponseTimes.remove(selectedBarrel);
+                        barrelLastUsed.remove(selectedBarrel);
+                        responseTimes.remove(selectedBarrel);
                         continue;
                     }
                     throw e;
@@ -284,10 +288,10 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
         sb.append("\n=== Estatísticas de Cada Barrel (Ativos) ===\n\n");
         boolean anyBarrelWithStats = false;
 
-        synchronized (barrelLastUsedMap) {
+        synchronized (barrelLastUsed) {
             List<IBarrel> toRemove = new ArrayList<>();
 
-            for (IBarrel barrel : barrelLastUsedMap.keySet()) {
+            for (IBarrel barrel : barrelLastUsed.keySet()) {
                 try {
                     String stats = barrel.getSystemStats();
                     if (stats == null || stats.isEmpty()) {
@@ -295,7 +299,7 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
                     }
 
                     double averageResponseTime = getAverageResponseTime(barrel);
-                    int count = barrelResponseTimes.getOrDefault(barrel, List.of()).size();
+                    int count = responseTimes.getOrDefault(barrel, List.of()).size();
 
                     sb.append(stats.trim()).append("\n")
                       .append("Tempo médio de resposta: ")
@@ -313,8 +317,8 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
             for (IBarrel barrelToRemove : toRemove) {
                 System.out.println("[Gateway] Barrel inativo removido (estatísticas): "
                         + extractBarrelName(barrelToRemove));
-                barrelLastUsedMap.remove(barrelToRemove);
-                barrelResponseTimes.remove(barrelToRemove);
+                barrelLastUsed.remove(barrelToRemove);
+                responseTimes.remove(barrelToRemove);
             }
         }
 
@@ -327,9 +331,9 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
 
     @Override
     public synchronized void registerBarrel(IBarrel barrel) throws RemoteException {
-        if (!barrelLastUsedMap.containsKey(barrel)) {
-            barrelLastUsedMap.put(barrel, 0L);
-            barrelResponseTimes.put(barrel, new ArrayList<>());
+        if (!barrelLastUsed.containsKey(barrel)) {
+            barrelLastUsed.put(barrel, 0L);
+            responseTimes.put(barrel, new ArrayList<>());
             System.out.println("[Gateway] Novo Barrel registado dinamicamente: " + extractBarrelName(barrel));
         } else {
             System.out.println("[Gateway] Barrel já estava registado: " + extractBarrelName(barrel));
@@ -356,7 +360,7 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
             urlFrequency.put(url, urlFrequency.getOrDefault(url, 0) + 1);
         }
 
-        barrelResponseTimes
+        responseTimes
                 .computeIfAbsent(barrel, k -> new ArrayList<>())
                 .add(elapsedMillis);
     }
@@ -377,7 +381,7 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
     }
 
     private double getAverageResponseTime(IBarrel barrel) {
-        List<Long> times = barrelResponseTimes.get(barrel);
+        List<Long> times = responseTimes.get(barrel);
         if (times == null || times.isEmpty()) {
             return 0.0;
         }
@@ -440,7 +444,7 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
      * Tenta obter o nome de um barrel a partir do RMI Registry.
      * Se falhar, devolve um identificador genérico.
      *
-     * Objetivo da refatoração: logs mais informativos em todos os pontos que referem barrels.
+     * Objetivo da refatoração: logs mais informativos em todos os pontos que referem barrelLastUsed.
      */
     private String extractBarrelName(IBarrel barrel) {
         try {
@@ -462,19 +466,16 @@ public class Gateway extends UnicastRemoteObject implements IGateway {
 
     public static void main(String[] args) {
         try {
-            String registryHost = args.length > 0 ? args[0] : "localhost";
-            int registryPort = args.length > 1 ? Integer.parseInt(args[1]) : 1099;
-
-            // hostname remoto
-            String localIP = java.net.InetAddress.getLocalHost().getHostAddress();
-            System.setProperty("java.rmi.server.hostname", localIP);
-
+            String registryHost = Config.get("registry.host", "localhost");
+            int registryPort = Config.getInt("registry.port", 1099);
             Registry registry = LocateRegistry.getRegistry(registryHost, registryPort);
-            Gateway gateway = new Gateway(registryHost, registryPort);
+            Gateway gateway = new Gateway();
             registry.rebind("Gateway", gateway);
-            System.out.println("Gateway registrada no RMI Registry.");
+            System.out.println("[Gateway] Gateway registrada no RMI Registry (" +
+                            registryHost + ":" + registryPort + ").");
         } catch (Exception e) {
             e.printStackTrace();
         }
     }
+
 }

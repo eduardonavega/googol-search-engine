@@ -1,5 +1,6 @@
 package queue;
 
+import common.Config;
 import downloader.IDownloader;
 import java.net.InetAddress;
 import java.rmi.RemoteException;
@@ -154,9 +155,9 @@ public class URLQueue implements IQueue {
     public static void main(String[] args) {
         try {
             String hostIP = args.length > 0 ? args[0] : InetAddress.getLocalHost().getHostAddress();
-            int port = args.length > 1 ? Integer.parseInt(args[1]) : 1099;
-
+            int port = args.length > 1 ? Integer.parseInt(args[1]) : Config.getInt("registry.port", 1099);
             System.setProperty("java.rmi.server.hostname", hostIP);
+
 
             URLQueue queue = new URLQueue();
             Registry registry = LocateRegistry.createRegistry(port);

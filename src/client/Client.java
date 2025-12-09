@@ -1,5 +1,6 @@
 package client;
 
+import common.Config;
 import common.RetryLogic;
 import gateway.IGateway;
 import java.rmi.NotBoundException;
@@ -13,8 +14,8 @@ public class Client {
 
     private static final int RETRY_LIMIT = 5;
     private static final long RETRY_DELAY_MS = 1000;
-    private static String[] GATEWAY_HOSTS = {"localhost"}; 
-    private static int GATEWAY_PORT = 1099;
+    private static String gatewayHost;
+    private static int gatewayPort;
     private static IGateway gateway = null;
 
     private static List<String> searchResults = new ArrayList<>();
@@ -24,42 +25,34 @@ public class Client {
     
 
     public static void main(String[] args) {
-        // args[0] = host principal, args[1] = porta (opcional), args[2] = host backup (opcional)
-        if (args.length > 0) {
-            String mainHost = args[0];
-            int port = args.length > 1 ? Integer.parseInt(args[1]) : 1099;
-            String backupHost = args.length > 2 ? args[2] : null;
+        // ler host/porta da Gateway
+        String host = args.length > 0
+                ? args[0]
+                : Config.get("gateway.host", "localhost");
+        int port = args.length > 1
+                ? Integer.parseInt(args[1])
+                : Config.getInt("gateway.port", 1099);
 
-            GATEWAY_PORT = port;
-            if (backupHost != null) {
-                GATEWAY_HOSTS = new String[] { mainHost, backupHost };
-            } else {
-                GATEWAY_HOSTS = new String[] { mainHost };
-            }
-        } else {
-            // sem argumentos, mantém o comportamento atual
-            GATEWAY_HOSTS = new String[] { "localhost", "backupGateway" };
-            GATEWAY_PORT = 1099;
-        }
-
-        if (connectToGateway()) {
+        if (connectToGateway(host, port)) {
             runMainMenu();
         } else {
             printError("Não foi possível conectar à Gateway.");
         }
     }
 
-    private static boolean connectToGateway() {
+
+    private static boolean connectToGateway(String host, int port) {
+        gatewayHost = host;
+        gatewayPort = port;
+
         for (int attempt = 0; attempt < RETRY_LIMIT; attempt++) {
-            for (String host : GATEWAY_HOSTS) {
-                try {
-                    Registry registry = LocateRegistry.getRegistry(host, GATEWAY_PORT);
-                    gateway = (IGateway) registry.lookup("Gateway");
-                    printInfo("Conectado à Gateway em " + host + ":" + GATEWAY_PORT);
-                    return true;
-                } catch (RemoteException | NotBoundException e) {
-                    printError("Falha ao conectar à Gateway em " + host + ": " + e.getMessage());
-                }
+            try {
+                Registry registry = LocateRegistry.getRegistry(gatewayHost, gatewayPort);
+                gateway = (IGateway) registry.lookup("Gateway");
+                printInfo("Conectado à Gateway em " + gatewayHost + ":" + gatewayPort);
+                return true;
+            } catch (RemoteException | NotBoundException e) {
+                printError("Falha ao conectar à Gateway em " + gatewayHost + ": " + e.getMessage());
             }
             sleep(RETRY_DELAY_MS);
         }
@@ -68,10 +61,11 @@ public class Client {
 
     private static boolean attemptReconnection() {
         printInfo("Tentando reconectar à Gateway...");
-        boolean connected = connectToGateway();
+        boolean connected = connectToGateway(gatewayHost, gatewayPort);
         printInfo(connected ? "Reconexão bem-sucedida!" : "Falha ao reconectar à Gateway.");
         return connected;
     }
+
 
     private static void runMainMenu() {
         Scanner scanner = new Scanner(System.in);

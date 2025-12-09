@@ -1,5 +1,6 @@
 package downloader;
 
+import common.Config;
 import common.PageData;
 import common.RetryLogic;
 import multicast.ReliableMulticast;
@@ -322,8 +323,9 @@ public class Downloader implements IDownloader {
             // args[1]: em que porta está esse Registry.
             // args[2]: qual o IP público que o RMI deve anunciar para o stub do Downloader.
 
-            String serverIP = args.length > 0 ? args[0] : "localhost";
-            int port = args.length > 1 ? Integer.parseInt(args[1]) : 1099;
+            String serverIP = args.length > 0 ? args[0] : Config.get("registry.host", "localhost");
+            int port = args.length > 1 ? Integer.parseInt(args[1]) : Config.getInt("registry.port", 1099);
+
 
             String myPublicIP;
             if (args.length > 2) {
