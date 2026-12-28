@@ -1,0 +1,96 @@
+services:
+  # 2. Queue
+  queue:
+    build:
+      context: .
+      dockerfile: Backend/Dockerfile
+    container_name: queue
+    restart: unless-stopped
+    # Argumentos: <IP_Registry> <Porta_Registry>
+    command: ["-Djava.rmi.server.hostname=queue", "queue.URLQueue", "queue", "1099"]
+    ports:
+      - "1099:1099"
+    networks:
+      - googol-net
+
+  # 3. Barrels
+  barrel1:
+    build:
+      context: .
+      dockerfile: Backend/Dockerfile
+    container_name: barrel1
+    restart: unless-stopped
+    # Argumentos: <Nome> <IP_Registry> <Porta_Registry>
+    command: ["-Djava.rmi.server.hostname=barrel1", "barrel.Barrel", "Barrel1", "queue", "1099"]
+    depends_on:
+      - queue
+    volumes:
+      - ./data/barrel1:/app/barrel-data
+    networks:
+      - googol-net
+
+  barrel2:
+    build:
+      context: .
+      dockerfile: Backend/Dockerfile
+    container_name: barrel2
+    restart: unless-stopped
+    command: ["-Djava.rmi.server.hostname=barrel2", "barrel.Barrel", "Barrel2", "queue", "1099"]
+    depends_on:
+      - queue
+    volumes:
+      - ./data/barrel2:/app/barrel-data
+    networks:
+      - googol-net
+
+  # 4. Gateway
+  gateway:
+    build:
+      context: .
+      dockerfile: Backend/Dockerfile
+    container_name: gateway
+    restart: unless-stopped
+    # Define hostnames e configs para encontrar registry e barrels
+    command: ["-Djava.rmi.server.hostname=gateway", "-Dregistry.host=queue", "-Dregistry.port=1099", "gateway.Gateway"]
+    depends_on:
+      - queue
+      - barrel1
+      - barrel2
+    networks:
+      - googol-net
+
+  # 5. Downloader
+  downloader:
+    build:
+      context: .
+      dockerfile: Backend/Dockerfile
+    container_name: downloader
+    restart: unless-stopped
+    # Argumentos: <IP_Registry> <Porta_Registry> <Meu_IP_Publico>
+    command: ["-Djava.rmi.server.hostname=downloader", "downloader.Downloader", "queue", "1099", "downloader"]
+    depends_on:
+      - gateway
+    networks:
+      - googol-net
+
+  # 6. Web Server (Frontend)
+  web:
+    build:
+      context: .
+      dockerfile: Frontend/Dockerfile
+    container_name: web
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # Passar variáveis para o Config.java ler
+      - JAVA_TOOL_OPTIONS=-Dgateway.host=queue -Dgateway.port=1099 -Dregistry.host=queue -Dregistry.port=1099
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+    depends_on:
+      - gateway
+    networks:
+      - googol-net
+
+networks:
+  googol-net:
+    driver: bridge

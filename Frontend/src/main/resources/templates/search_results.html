@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>Resultados - Googol</title>
+
+    <style>
+      :root {
+        --bg: #f8f9fa;
+        --bg-card: #ffffff;
+        --text-main: #202124;
+        --text-muted: #5f6368;
+        --accent: #ff2e63;
+        --accent-secondary: #08d9d6;
+        --border: #dadce0;
+      }
+
+      body.dark {
+        --bg: #0b0c10;
+        --bg-card: #1f2833;
+        --text-main: #c5c6c7;
+        --text-muted: #8b8e92;
+        --accent: #ff2e63;
+        --accent-secondary: #08d9d6;
+        --border: #1f2833;
+        background: radial-gradient(circle at top, #1f2833 0, #0b0c10 60%);
+        color: var(--text-main);
+      }
+
+      body {
+        margin: 0;
+        font-family: Arial, sans-serif;
+        background: var(--bg);
+        color: var(--text-main);
+        transition: background 0.25s ease, color 0.25s ease;
+      }
+
+      .navbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 20px;
+        border-bottom: 1px solid var(--border);
+        background: rgba(15, 20, 30, 0.95);
+        backdrop-filter: blur(6px);
+      }
+
+      .navbar-left,
+      .navbar-right {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      /* LOGO LONTRA */
+      .logo {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 700;
+        letter-spacing: 0.8px;
+        text-decoration: none;
+      }
+
+      .logo-icon {
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        background: radial-gradient(circle at 30% 30%, #ffece0 0, #c77b48 35%, #4a2b1b 80%);
+        position: relative;
+        box-shadow: 0 0 10px rgba(0,0,0,0.35);
+        overflow: hidden;
+      }
+
+      .logo-icon::before,
+      .logo-icon::after {
+        content: "";
+        position: absolute;
+        border-radius: 50%;
+        background: #fff;
+      }
+
+      .logo-icon::before {
+        width: 6px;
+        height: 6px;
+        top: 11px;
+        left: 11px;
+        box-shadow: 12px 0 0 #fff;
+      }
+
+      .logo-icon::after {
+        width: 10px;
+        height: 6px;
+        bottom: 9px;
+        left: 13px;
+        background: #1f1f1f;
+        border-radius: 10px 10px 6px 6px;
+      }
+
+      .logo-icon-whisker {
+        position: absolute;
+        width: 18px;
+        height: 1px;
+        background: rgba(255,255,255,0.7);
+        left: 9px;
+        top: 23px;
+        box-shadow: 0 3px 0 rgba(255,255,255,0.7);
+      }
+
+      .logo-icon-whisker.right {
+        transform: translateX(10px);
+      }
+
+      .logo-text-main {
+        font-size: 22px;
+        color: var(--accent);
+      }
+
+      .logo-text-sub {
+        font-size: 12px;
+        color: var(--text-muted);
+        text-transform: uppercase;
+      }
+
+      .nav-link {
+        font-size: 13px;
+        color: var(--text-muted);
+        text-decoration: none;
+      }
+
+      .nav-link:hover {
+        color: var(--accent-secondary);
+      }
+
+      .dark-toggle {
+        border-radius: 16px;
+        border: 1px solid rgba(255,255,255,0.18);
+        padding: 4px 12px;
+        font-size: 12px;
+        cursor: pointer;
+        background: linear-gradient(135deg, #13161f, #0d1018);
+        color: var(--text-muted);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .dark-toggle span.icon {
+        font-size: 14px;
+      }
+
+      .dark-toggle:hover {
+        box-shadow: 0 0 12px rgba(255,255,255,0.15);
+      }
+
+      .search-bar {
+        display: flex;
+        align-items: center;
+        background: var(--bg-card);
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        padding: 4px 10px;
+        box-shadow: 0 1px 6px rgba(0,0,0,0.25);
+      }
+
+      .search-bar input[type="text"] {
+        flex: 1;
+        border: none;
+        outline: none;
+        font-size: 14px;
+        padding: 6px 8px;
+        background: transparent;
+        color: var(--text-main);
+      }
+
+      .search-bar input::placeholder {
+        color: var(--text-muted);
+      }
+
+      .search-icon {
+        color: var(--text-muted);
+        font-size: 16px;
+        margin-right: 6px;
+      }
+
+      .results-searchbar-wrapper {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        margin-left: 16px;
+      }
+
+      .results-container {
+        max-width: 800px;
+        margin: 20px auto 40px;
+        padding: 0 10px;
+      }
+
+      .results-header {
+        font-size: 14px;
+        color: var(--text-muted);
+        margin-bottom: 10px;
+      }
+
+      .result-card {
+        margin-top: 18px;
+      }
+
+      .result-title {
+        font-size: 18px;
+        color: #8ab4f8;
+        text-decoration: none;
+      }
+
+      .result-title:hover {
+        text-decoration: underline;
+      }
+
+      .result-url {
+        font-size: 13px;
+        color: #34a853;
+      }
+
+      .result-snippet {
+        font-size: 14px;
+        color: var(--text-main);
+      }
+
+      .result-actions {
+        margin-top: 4px;
+        font-size: 13px;
+      }
+
+      .result-actions a {
+        color: var(--accent-secondary);
+        text-decoration: none;
+        margin-right: 12px;
+      }
+
+      .result-actions a:hover {
+        text-decoration: underline;
+      }
+
+      .ai-card {
+        margin-top: 24px;
+        padding: 16px;
+        background: var(--bg-card);
+        border-radius: 8px;
+        border: 1px solid var(--border);
+      }
+
+      .ai-title {
+        font-size: 14px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+
+      .ai-icon {
+        font-size: 18px;
+      }
+
+      .section-title {
+        margin-top: 32px;
+        font-size: 16px;
+        font-weight: 600;
+      }
+
+      .hn-list {
+        list-style: none;
+        padding-left: 0;
+        margin-top: 8px;
+      }
+
+      .hn-list li {
+        margin-bottom: 6px;
+      }
+
+      .hn-list a {
+        color: #8ab4f8;
+        text-decoration: none;
+      }
+
+      .hn-list a:hover {
+        text-decoration: underline;
+      }
+
+      /* BOTÃO HN */
+      .btn-primary {
+        border-radius: 6px;
+        border: 1px solid rgba(0,0,0,0.08);
+        padding: 8px 18px;
+        font-size: 14px;
+        cursor: pointer;
+        box-shadow: 0 0 0 1px rgba(0,0,0,0.02);
+        transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.05s ease, color 0.15s ease;
+      }
+
+      body:not(.dark) .btn-primary {
+        background: linear-gradient(135deg, #ff2e63, #b31237);
+        color: #ffffff;
+        border-color: rgba(179,18,55,0.8);
+        box-shadow: 0 0 12px rgba(255,46,99,0.35);
+      }
+
+      body.dark .btn-primary {
+        background: linear-gradient(135deg, #ff2e63, #b31237);
+        color: #ffffff;
+        border-color: rgba(255,46,99,0.7);
+        box-shadow: 0 0 14px rgba(255,46,99,0.45);
+      }
+
+      .btn-primary:hover {
+        transform: translateY(-1px);
+      }
+
+      body:not(.dark) .btn-primary:hover {
+        box-shadow: 0 0 16px rgba(255,46,99,0.55);
+      }
+
+      body.dark .btn-primary:hover {
+        box-shadow: 0 0 16px rgba(255,46,99,0.65);
+      }
+
+      .pagination {
+        margin-top: 24px;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        font-size: 14px;
+      }
+
+      .pagination a {
+        text-decoration: none;
+        color: var(--accent-secondary);
+      }
+
+      .message {
+        font-size: 13px;
+        margin-top: 8px;
+      }
+
+      .message.ok {
+        color: #34a853;
+      }
+
+      .message.error {
+        color: #ff6b6b;
+      }
+
+      .footer {
+        text-align: center;
+        padding: 12px 0;
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+    </style>
+</head>
+<body>
+
+<div class="navbar">
+    <div class="navbar-left">
+        <a th:href="@{/}" class="logo">
+            <div class="logo-icon">
+                <div class="logo-icon-whisker"></div>
+                <div class="logo-icon-whisker right"></div>
+            </div>
+            <div>
+                <div class="logo-text-main">Googol</div>
+                <div class="logo-text-sub">otter search</div>
+            </div>
+        </a>
+
+        <!-- barra de pesquisa no topo, reutilizável -->
+        <form class="results-searchbar-wrapper" th:action="@{/search}" method="get">
+            <div class="search-bar">
+                <span class="search-icon">🔍</span>
+                <input type="text" name="q" th:value="${query}" placeholder="Refinar pesquisa">
+            </div>
+        </form>
+    </div>
+    <div class="navbar-right">
+        <a class="nav-link" th:href="@{/stats}">Estatísticas</a>
+        <button class="dark-toggle" type="button" id="darkToggle">
+            <span class="icon">🌓</span>
+            <span>Dark mode</span>
+        </button>
+    </div>
+</div>
+
+<div class="results-container">
+
+    <div class="results-header">
+        Resultados para "<span th:text="${query}"></span>"
+    </div>
+
+    <div th:if="${message}">
+        <p class="message ok" th:text="${message}"></p>
+    </div>
+    <div th:if="${error}">
+        <p class="message error" th:text="${error}"></p>
+    </div>
+
+    <!-- Análise automática (IA) -->
+    <div class="ai-card" th:if="${aiAnalysis != null}">
+        <div class="ai-title">
+            <span class="ai-icon">🤖</span>
+            <span>Análise automática</span>
+        </div>
+        <p th:text="${aiAnalysis}"></p>
+    </div>
+
+    <!-- Resultados de pesquisa -->
+    <div th:if="${results != null and !#lists.isEmpty(results)}">
+        <div th:each="entry : ${results}" class="result-card">
+            <a class="result-title"
+               th:href="${entry.key}"
+               th:text="${entry.key}"></a>
+            <div class="result-url" th:text="${entry.key}"></div>
+            <div class="result-snippet" th:text="${entry.value}"></div>
+
+            <div class="result-actions">
+                <a th:href="@{/incoming-links(url=${entry.key})}">
+                    Ver páginas que apontam aqui
+                </a>
+            </div>
+        </div>
+
+        <!-- Paginação -->
+        <div class="pagination">
+            <span>Página <span th:text="${page + 1}"></span> de <span th:text="${totalPages}"></span></span>
+
+            <a th:if="${page > 0}"
+               th:href="@{/search(q=${query}, page=${page - 1})}">
+                Anterior
+            </a>
+
+            <a th:if="${page + 1 < totalPages}"
+               th:href="@{/search(q=${query}, page=${page + 1})}">
+                Seguinte
+            </a>
+        </div>
+    </div>
+
+    <!-- Nenhum resultado -->
+    <div th:if="${(results == null or #lists.isEmpty(results)) and error == null}">
+        <p>Nenhum resultado.</p>
+    </div>
+
+    <!-- Integração Hacker News -->
+    <form th:action="@{/search/hackernews/index}" method="post" style="margin-top:8px;">
+        <input type="hidden" name="q" th:value="${query}" />
+        <button class="btn-primary" type="submit">Indexar histórias do Hacker News</button>
+    </form>
+
+    <div class="section-title" style="margin-top:20px;">Notícias relacionadas (Hacker News)</div>
+    <p th:if="${hnStories == null or #lists.isEmpty(hnStories)}">
+        Não foram encontradas histórias do Hacker News com estes termos.
+    </p>
+    <ul class="hn-list" th:if="${hnStories != null and !#lists.isEmpty(hnStories)}">
+        <li th:each="story : ${hnStories}">
+            <a th:href="${story.url}" th:text="${story.title}" target="_blank"></a>
+        </li>
+    </ul>
+    <p th:if="${hnStories != null}" th:text="'Histórias HN encontradas: ' + ${#lists.size(hnStories)}"></p>
+
+    <div style="margin-top:24px;">
+        <a th:href="@{/}" class="nav-link">Voltar ao menu</a>
+    </div>
+</div>
+
+<div class="footer">
+    Projeto Sistemas Distribuídos – Googol Web
+</div>
+
+<script>
+  (function() {
+    const body = document.body;
+    const toggle = document.getElementById('darkToggle');
+
+    const saved = localStorage.getItem('googol-theme');
+    if (saved === 'dark') {
+      body.classList.add('dark');
+    }
+
+    if (toggle) {
+      toggle.addEventListener('click', function() {
+        body.classList.toggle('dark');
+        const mode = body.classList.contains('dark') ? 'dark' : 'light';
+        localStorage.setItem('googol-theme', mode);
+      });
+    }
+  })();
+</script>
+
+</body>
+</html>

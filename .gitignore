@@ -1,0 +1,9 @@
+target/
+out/
+bin/
+data/
+barrel-data/
+.idea/
+*.iml
+*.class
+.env
