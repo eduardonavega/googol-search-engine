@@ -85,7 +85,7 @@ services:
     environment:
       # Passar variáveis para o Config.java ler
       - JAVA_TOOL_OPTIONS=-Dgateway.host=queue -Dgateway.port=1099 -Dregistry.host=queue -Dregistry.port=1099
-      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-insira_a_sua_chave}
     depends_on:
       - gateway
     networks:
